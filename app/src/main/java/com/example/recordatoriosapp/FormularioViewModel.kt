@@ -14,7 +14,7 @@ import java.time.LocalDateTime
 // Administra el estado del formulario de recordatorios
 
 class FormularioViewModel(
-    private val repositorio: RecordatoriosRepository = RepositorioEnMemoria
+    private val repositorio: RepositorioRoom = RepositorioRoom
 ) : ViewModel() {
 
 
@@ -75,15 +75,12 @@ class FormularioViewModel(
 
         viewModelScope.launch {
             try {
-                // Genera un identificador nuevo
-                val nuevoId = (
-                        repositorio.recordatorios.value
-                            .maxOfOrNull { it.id } ?: 0
-                        ) + 1
+
+
 
                 // Construye el recordatorio
                 val nuevoRecordatorio = Recordatorio(
-                    id = nuevoId,
+                    id = 0,
                     titulo = estadoValidado.titulo.trim(),
                     descripcion = estadoValidado.descripcion,
                     categoria = requireNotNull(estadoValidado.categoria),

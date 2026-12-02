@@ -25,7 +25,7 @@ sealed interface ListadoUiState {
 // Administra el estado del listado de recordatorios
 
 class ListadoViewModel(
-    private val repositorio: RecordatoriosRepository = RepositorioEnMemoria
+    private val repositorio: RepositorioRoom = RepositorioRoom
 ) : ViewModel() {
 
     private val _uiState =

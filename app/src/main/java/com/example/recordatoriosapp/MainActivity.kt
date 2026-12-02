@@ -4,63 +4,75 @@ package com.example.recordatoriosapp
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Scaffold
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.example.recordatoriosapp.screens.ListadoScreen
-import com.example.recordatoriosapp.screens.CrearRecordatorioScreen
+import com.example.recordatoriosapp.screens.*
 import com.example.recordatoriosapp.ui.theme.RecordatoriosAppTheme
-import com.example.recordatoriosapp.screens.DetalleScreen
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.dp
-import com.example.recordatoriosapp.screens.EstadoListadoScreen
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        // Inicializa la base de datos Room
+        RepositorioRoom.iniciar(applicationContext)
+
         setContent {
-            RecordatoriosAppTheme {
-                AplicacionRecordatorios()
+            val preferenciasViewModel: PreferenciasViewModel =
+                viewModel()
+
+            val preferencias by preferenciasViewModel
+                .preferencias.collectAsStateWithLifecycle()
+
+
+            RecordatoriosAppTheme(
+                darkTheme = preferencias.temaOscuro
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    AplicacionRecordatorios(
+                        preferencias = preferencias,
+                        preferenciasViewModel = preferenciasViewModel
+                    )
+                }
             }
+
         }
     }
 }
 
-// Conecta las pantallas de nuestra aplicación
+// Controla la navegacion entre las pantallas
 @Composable
-
 fun AplicacionRecordatorios(
+    preferencias: PreferenciasApp,
+    preferenciasViewModel: PreferenciasViewModel,
     formularioViewModel: FormularioViewModel = viewModel(),
     listadoViewModel: ListadoViewModel = viewModel()
-)
- {
-    // Controla la navegación entre pantallas
+) {
     val navController = rememberNavController()
 
-    // Observa los datos actuales del formulario
     val estado by formularioViewModel.uiState
         .collectAsStateWithLifecycle()
 
-
-     // Observa el estado del listado
-     val estadoListado by listadoViewModel.uiState
-         .collectAsStateWithLifecycle()
+    val estadoListado by listadoViewModel.uiState
+        .collectAsStateWithLifecycle()
 
     NavHost(
         navController = navController,
@@ -68,68 +80,217 @@ fun AplicacionRecordatorios(
         modifier = Modifier.fillMaxSize()
     ) {
 
-        // Primera pantalla: listado de recordatorios
+        // Pantalla principal de recordatorios
         composable("listado") {
 
-            when (val pantalla = estadoListado) {
 
-                // Muestra los recordatorios disponibles
-                is ListadoUiState.ConDatos -> {
-                    ListadoScreen(
-                        recordatorios = pantalla.recordatorios,
-                        onCrearRecordatorio = {
-                            navController.navigate("crear")
-                        },
-                        onRecordatorioClick = { id ->
-                            navController.navigate("detalle/$id")
+            val scope = rememberCoroutineScope()
+
+            var sincronizando by remember {
+                mutableStateOf(false)
+            }
+
+            var mensajeSincronizacion by remember {
+                mutableStateOf("")
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+            ) {
+
+                // Boton para abrir las preferencias
+                Button(
+                    onClick = {
+                        navController.navigate("preferencias")
+                    },
+                    modifier = Modifier.padding(12.dp)
+                ) {
+                    Text("Preferencias")
+                }
+
+// Boton para sincronizar con el servicio remoto
+                Button(
+                    onClick = {
+                        scope.launch {
+                            sincronizando = true
+                            mensajeSincronizacion = "Sincronizando..."
+
+                            try {
+                                val enviados =
+                                    RepositorioRoom.sincronizarPendientes()
+
+                                mensajeSincronizacion =
+                                    if (enviados > 0) {
+                                        "$enviados envio(s) aceptado(s) por el servicio de prueba"
+                                    } else {
+                                        "Ningun envio confirmado. Puede no haber pendientes o existir un error de conexion."
+                                    }
+
+                            } catch (e: Exception) {
+                                mensajeSincronizacion =
+                                    "No se pudo sincronizar. Los datos locales se conservan."
+                            } finally {
+                                sincronizando = false
+                            }
                         }
+                    },
+                    enabled = !sincronizando,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    Text(
+                        if (sincronizando) "Sincronizando..."
+                        else "Sincronizar"
                     )
                 }
 
-                // Componente reutilizable para carga, vacío o error
-                else -> {
-                    EstadoListadoScreen(
-                        estado = pantalla,
-                        onReintentar = {
-                            listadoViewModel.reintentar()
-                        },
-                        onCrear = {
-                            navController.navigate("crear")
-                        }
+// Muestra el resultado de la sincronizacion
+                if (mensajeSincronizacion.isNotEmpty()) {
+                    Text(
+                        text = mensajeSincronizacion,
+                        modifier = Modifier.padding(12.dp)
                     )
+                }
+
+
+                Box(modifier = Modifier.weight(1f)) {
+
+                    when (val pantalla = estadoListado) {
+
+                        is ListadoUiState.ConDatos -> {
+
+                            // Aplica el filtro de completados
+                            val filtrados = pantalla.recordatorios
+                                .filter { recordatorio ->
+                                    preferencias.mostrarCompletados ||
+                                            recordatorio.estado !=
+                                            EstadoRecordatorio.Completado
+                                }
+
+                            // Aplica el orden seleccionado
+                            val ordenados = when (
+                                preferencias.ordenamiento
+                            ) {
+                                "PRIORIDAD" -> filtrados.sortedWith(
+                                    compareBy<Recordatorio> {
+                                        when (it.prioridad) {
+                                            Prioridad.Alta -> 0
+                                            Prioridad.Media -> 1
+                                            Prioridad.Baja -> 2
+                                        }
+                                    }.thenBy { it.fechaVencimiento }
+                                )
+
+                                "TITULO" -> filtrados.sortedBy {
+                                    it.titulo.lowercase()
+                                }
+
+                                else -> filtrados.sortedBy {
+                                    it.fechaVencimiento
+                                }
+                            }
+
+                            if (ordenados.isEmpty()) {
+                                EstadoListadoScreen(
+                                    estado = ListadoUiState.Vacio,
+                                    onReintentar = {
+                                        listadoViewModel.reintentar()
+                                    },
+                                    onCrear = {
+                                        navController.navigate("crear")
+                                    }
+                                )
+                            } else {
+                                ListadoScreen(
+                                    recordatorios = ordenados,
+                                    onCrearRecordatorio = {
+                                        navController.navigate("crear")
+                                    },
+                                    onRecordatorioClick = { id ->
+                                        navController.navigate(
+                                            "detalle/$id"
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        else -> {
+                            EstadoListadoScreen(
+                                estado = pantalla,
+                                onReintentar = {
+                                    listadoViewModel.reintentar()
+                                },
+                                onCrear = {
+                                    navController.navigate("crear")
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
 
 
-        // Tercera pantalla: detalle de un recordatorio
+        // Pantalla de detalle: editar y eliminar
         composable("detalle/{id}") { entrada ->
 
-            // Obtiene el identificador del recordatorio seleccionado
+            val scope = rememberCoroutineScope()
+
             val id = entrada.arguments
                 ?.getString("id")
                 ?.toIntOrNull()
 
-            // Busca el recordatorio en nuestro repositorio
-            val recordatorio = id?.let {
-                RepositorioEnMemoria.buscarPorId(it)
+            var mensajeError by remember(id) {
+                mutableStateOf("")
             }
 
-            // Muestra la pantalla de detalle
+            val recordatorio = id?.let {
+                RepositorioRoom.buscarPorId(it)
+            }
+
             DetalleScreen(
                 recordatorio = recordatorio,
+
                 onVolver = {
                     navController.popBackStack()
-                }
+                },
+
+                // Guarda las modificaciones en Room
+                onGuardarCambios = { actualizado ->
+                    scope.launch {
+                        try {
+                            RepositorioRoom.actualizar(actualizado)
+                            navController.popBackStack()
+                        } catch (e: Exception) {
+                            mensajeError =
+                                "No se pudieron guardar los cambios"
+                        }
+                    }
+                },
+
+                // Marca el recordatorio como eliminado
+                onEliminar = { idEliminar ->
+                    scope.launch {
+                        try {
+                            RepositorioRoom.eliminar(idEliminar)
+                            navController.popBackStack()
+                        } catch (e: Exception) {
+                            mensajeError =
+                                "No se pudo eliminar el recordatorio"
+                        }
+                    }
+                },
+
+                mensajeError = mensajeError
             )
         }
 
 
-        // Segunda pantalla: crear un recordatorio
+        // Pantalla de creacion
         composable("crear") {
 
-
-            // Regresa al listado cuando el guardado fue exitoso
             LaunchedEffect(estado.guardadoExitoso) {
                 if (estado.guardadoExitoso) {
                     formularioViewModel.reiniciarFormulario()
@@ -157,9 +318,9 @@ fun AplicacionRecordatorios(
                     onPrioridadChange =
                         formularioViewModel::onPrioridadChange,
 
-                    // Conecta el botón con la función de guardado
                     puedeGuardar = estado.puedeGuardar,
                     guardando = estado.guardando,
+
                     onGuardar = {
                         formularioViewModel.guardar()
                     },
@@ -169,7 +330,6 @@ fun AplicacionRecordatorios(
                         navController.popBackStack()
                     },
 
-
                     errorTitulo = estado.errorTitulo,
                     errorDescripcion = estado.errorDescripcion,
                     errorCategoria = estado.errorCategoria,
@@ -178,6 +338,27 @@ fun AplicacionRecordatorios(
                     modifier = Modifier.padding(innerPadding)
                 )
             }
+        }
+
+        // Nueva pantalla de preferencias DataStore
+        composable("preferencias") {
+
+            PreferenciasScreen(
+                preferencias = preferencias,
+
+                onTemaOscuroChange =
+                    preferenciasViewModel::cambiarTemaOscuro,
+
+                onMostrarCompletadosChange =
+                    preferenciasViewModel::cambiarMostrarCompletados,
+
+                onOrdenamientoChange =
+                    preferenciasViewModel::cambiarOrdenamiento,
+
+                onVolver = {
+                    navController.popBackStack()
+                }
+            )
         }
     }
 }
