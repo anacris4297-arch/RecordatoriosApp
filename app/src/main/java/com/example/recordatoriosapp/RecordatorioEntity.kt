@@ -2,9 +2,18 @@ package com.example.recordatoriosapp
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import androidx.room.Index
 
 // Representa la tabla de recordatorios en Room
-@Entity(tableName = "recordatorios")
+@Entity(
+    tableName = "recordatorios",
+    indices = [
+        Index(
+            value = ["usuarioUid", "idRemoto"],
+            unique = true
+        )
+    ]
+)
 data class RecordatorioEntity(
 
     @PrimaryKey(autoGenerate = true)
@@ -25,5 +34,9 @@ data class RecordatorioEntity(
     // Control de sincronizacion
     val sincronizado: Boolean = false,
     val operacionPendiente: String = "CREAR",
-    val eliminado: Boolean = false
+    val eliminado: Boolean = false,
+
+    // Identificacion del usuario y del registro en Firebase
+    val usuarioUid: String? = null,
+    val idRemoto: String? = null
 )

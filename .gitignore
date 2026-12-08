@@ -14,3 +14,13 @@
 .cxx
 local.properties
 .idea/
+# Configuracion local de Firebase
+/app/google-services.json
+
+# Archivos de distribucion
+/app/release/
+
+# Claves privadas de firma
+*.jks
+*.keystore
+keystore.properties

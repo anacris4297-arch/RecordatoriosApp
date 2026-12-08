@@ -23,8 +23,41 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 
 class MainActivity : ComponentActivity() {
+
+    // Verifica la sesion al regresar a la aplicacion
+    override fun onResume() {
+        super.onResume()
+
+        val auth = AuthRepository()
+        val uid = auth.obtenerUid() ?: return
+
+        lifecycleScope.launch {
+            try {
+                auth.validarSesionRemota(uid)
+
+            } catch (e: CancellationException) {
+                throw e
+
+            } catch (e: Exception) {
+                // Conserva la sesion ante errores de conexion
+                android.util.Log.w(
+                    "ValidacionSesion",
+                    "No se pudo validar la sesion remota",
+                    e
+                )
+            }
+        }
+    }
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,31 +66,135 @@ class MainActivity : ComponentActivity() {
         RepositorioRoom.iniciar(applicationContext)
 
         setContent {
+
             val preferenciasViewModel: PreferenciasViewModel =
                 viewModel()
 
             val preferencias by preferenciasViewModel
                 .preferencias.collectAsStateWithLifecycle()
 
+            val authViewModel: AuthViewModel = viewModel()
 
-            RecordatoriosAppTheme(
-                darkTheme = preferencias.temaOscuro
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
-                ) {
-                    AplicacionRecordatorios(
-                        preferencias = preferencias,
-                        preferenciasViewModel = preferenciasViewModel
+            val estadoAuth by authViewModel.estado
+                .collectAsStateWithLifecycle()
+
+            val usuarioRoom by RepositorioRoom.usuarioActivoRoom
+                .collectAsStateWithLifecycle()
+
+            val uid = estadoAuth.uid
+
+            // Programa la sincronizacion al iniciar sesion
+            LaunchedEffect(uid, usuarioRoom) {
+                if (uid != null && usuarioRoom == uid) {
+                    SincronizacionScheduler.programar(
+                        applicationContext,
+                        uid
                     )
                 }
             }
 
+            RecordatoriosAppTheme(
+                darkTheme = preferencias.temaOscuro
+            ) {
+
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+
+                    when {
+
+                        // Muestra la pantalla de acceso
+                        uid == null -> {
+
+                            LoginScreen(
+                                estado = estadoAuth,
+                                onIniciarSesion =
+                                    authViewModel::iniciarSesion,
+                                onRegistrar =
+                                    authViewModel::registrar
+                            )
+                        }
+
+                        // Espera los datos del usuario correcto
+                        usuarioRoom != uid || estadoAuth.cargando -> {
+
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        }
+
+                        // Habilita la aplicacion para el usuario activo
+                        else -> {
+
+                            key(uid) {
+
+                                // ViewModels independientes por sesion
+                                val propietario = remember {
+                                    object : ViewModelStoreOwner {
+                                        override val viewModelStore =
+                                            ViewModelStore()
+                                    }
+                                }
+
+                                // Libera los datos al cerrar sesion
+                                DisposableEffect(propietario) {
+                                    onDispose {
+                                        propietario.viewModelStore.clear()
+                                    }
+                                }
+
+                                val formularioViewModel: FormularioViewModel =
+                                    viewModel(
+                                        viewModelStoreOwner = propietario
+                                    )
+
+                                val listadoViewModel: ListadoViewModel =
+                                    viewModel(
+                                        viewModelStoreOwner = propietario
+                                    )
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .statusBarsPadding()
+                                ) {
+
+                                    Button(
+                                        onClick = {
+                                            authViewModel.cerrarSesion()
+                                        },
+                                        modifier = Modifier.padding(12.dp)
+                                    ) {
+                                        Text("Cerrar sesión")
+                                    }
+
+                                    Box(
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+
+                                        AplicacionRecordatorios(
+                                            preferencias = preferencias,
+                                            preferenciasViewModel =
+                                                preferenciasViewModel,
+                                            formularioViewModel =
+                                                formularioViewModel,
+                                            listadoViewModel =
+                                                listadoViewModel
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
-
 // Controla la navegacion entre las pantallas
 @Composable
 fun AplicacionRecordatorios(
@@ -123,9 +260,9 @@ fun AplicacionRecordatorios(
 
                                 mensajeSincronizacion =
                                     if (enviados > 0) {
-                                        "$enviados envio(s) aceptado(s) por el servicio de prueba"
+                                        "$enviados operación(es) enviada(s) a Firebase. Datos actualizados."
                                     } else {
-                                        "Ningun envio confirmado. Puede no haber pendientes o existir un error de conexion."
+                                        "Datos actualizados desde Firebase. No había operaciones pendientes."
                                     }
 
                             } catch (e: Exception) {
